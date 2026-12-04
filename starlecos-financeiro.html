@@ -1761,6 +1761,7 @@
             <th>Promoção</th>
             <th>De / Por</th>
             <th>Desconto</th>
+            <th>Quem paga o desconto <span title="Só pra promoções de Co-participação Automatizada (Com Redução de Tarifas / Oferta Relâmpago). Nas outras, o ML não divulga o quanto reduz da tarifa dele — o desconto sai todo do seu preço." style="cursor:help">ⓘ</span></th>
             <th>Você recebe <span title="Estimativa: preço final menos a comissão real do ML pra categoria/tipo de anúncio. Não inclui o desconto de frete grátis que o painel do ML aplica por cima (esse componente não é público na API) — fica um pouco acima do valor real." style="cursor:help">ⓘ</span></th>
             <th>Detectado em</th>
             <th>Status</th>
@@ -1768,7 +1769,7 @@
           </tr>
         </thead>
         <tbody id="bodyPromocoesML">
-          <tr><td colspan="9"><div class="empty-state"><div class="empty-icon">🎯</div><p>Nenhuma promoção sincronizada ainda</p></div></td></tr>
+          <tr><td colspan="10"><div class="empty-state"><div class="empty-icon">🎯</div><p>Nenhuma promoção sincronizada ainda</p></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -5982,7 +5983,9 @@ async function sincronizarPromocoesML() {
         if (match) {
           await sbPatch('ml_promocoes', 'id=eq.' + row.id, {
             status: 'aplicado', decidido_em: new Date().toISOString(), aplicado_em: new Date().toISOString(),
-            preco_final: match.price != null ? match.price : undefined
+            preco_final: match.price != null ? match.price : undefined,
+            meli_percentage: match.meli_percentage != null ? match.meli_percentage : undefined,
+            seller_percentage: match.seller_percentage != null ? match.seller_percentage : undefined
           });
           reconciliadas++;
           idsReconciliados.add(row.id);
@@ -6051,6 +6054,12 @@ async function sincronizarPromocoesML() {
       const base = {
         promocao_nome: nome, preco_final: precoFinal, desconto_percentual: descontoPct,
         candidate_quantity: candidateQuantity,
+        // Só SMART/SMART_LIGHTNING ("Co-participação Automatizada") trazem essa
+        // divisão na API — achado real (04/12/2026, testado contra item
+        // MLB5836677428): meli_percentage + seller_percentage somam o
+        // desconto_percentual total. Outros tipos não mandam esses campos.
+        meli_percentage: p.meli_percentage != null ? p.meli_percentage : null,
+        seller_percentage: p.seller_percentage != null ? p.seller_percentage : null,
         _category_id: info.category_id || null, _listing_type_id: info.listing_type_id || null
       };
 
@@ -6124,7 +6133,8 @@ async function sincronizarPromocoesML() {
         await Promise.all(lote.map(item => sbPatch('ml_promocoes', 'id=eq.' + item.id, {
           promocao_nome: item.promocao_nome, preco_final: item.preco_final,
           desconto_percentual: item.desconto_percentual, candidate_quantity: item.candidate_quantity,
-          voce_recebe: item.voce_recebe
+          voce_recebe: item.voce_recebe,
+          meli_percentage: item.meli_percentage, seller_percentage: item.seller_percentage
         })));
       }
     }
@@ -6247,11 +6257,11 @@ function renderTabelaPromocoes() {
   }
 
   if (!_promocoesLista.length) {
-    tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state"><div class="empty-icon">🎯</div><p>Nenhuma promoção sincronizada ainda — clique em "Buscar Promoções"</p></div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state"><div class="empty-icon">🎯</div><p>Nenhuma promoção sincronizada ainda — clique em "Buscar Promoções"</p></div></td></tr>';
     return;
   }
   if (!lista.length) {
-    tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state"><div class="empty-icon">🔎</div><p>Nenhuma promoção com esse filtro</p></div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state"><div class="empty-icon">🔎</div><p>Nenhuma promoção com esse filtro</p></div></td></tr>';
     return;
   }
 
@@ -6277,6 +6287,21 @@ function renderTabelaPromocoes() {
     else if (p.status === 'expirado') acoes = `<span style="font-size:11px;color:var(--muted)">${(p.erro_msg || 'Não é mais candidata no ML').slice(0, 60)}</span>`;
     else acoes = '—'; // aplicado: já foi, nada a fazer
 
+    // Quem paga o desconto: só existe pra SMART/SMART_LIGHTNING ("Co-participação
+    // Automatizada") — é a única família onde o ML expõe meli_percentage/
+    // seller_percentage (a divisão de quem financia o desconto total). Nas
+    // outras (DEAL, LIGHTNING, PRICE_DISCOUNT) a API não manda esses campos
+    // e o desconto sai inteiro do preço do vendedor.
+    let celPaga = '<span style="color:var(--muted)">—</span>';
+    if (p.meli_percentage != null && p.seller_percentage != null && p.preco_original != null) {
+      const valorMeli = Math.round(p.preco_original * p.meli_percentage) / 100;
+      const valorSeller = Math.round(p.preco_original * p.seller_percentage) / 100;
+      celPaga = `<div style="font-size:11px;line-height:1.4">
+        <span style="color:var(--jade)">ML reduz: ${p.meli_percentage}% (${fmt(valorMeli)})</span><br>
+        <span style="color:var(--muted)">Você: ${p.seller_percentage}% (${fmt(valorSeller)})</span>
+      </div>`;
+    }
+
     return `<tr>
       <td>${p.status === 'pendente' ? `<input type="checkbox" ${estaMarcadoPromocao(p) ? 'checked' : ''} onchange="_promoCheckState[${p.id}]=this.checked">` : ''}</td>
       <td style="display:flex;align-items:center;gap:8px">
@@ -6286,6 +6311,7 @@ function renderTabelaPromocoes() {
       <td style="font-size:12px">${p.promocao_nome || PROMO_TYPE_LABEL[p.promo_type] || p.promo_type || '—'}</td>
       <td style="font-size:12px">${fmt(p.preco_original)} → <strong>${fmt(p.preco_final)}</strong></td>
       <td>${p.desconto_percentual != null ? p.desconto_percentual + '%' : '—'}</td>
+      <td>${celPaga}</td>
       <td class="val-pos">${p.voce_recebe != null ? fmt(p.voce_recebe) : '—'}</td>
       <td style="font-size:11px;color:var(--muted)">${p.detectado_em ? new Date(p.detectado_em).toLocaleString('pt-BR') : '—'}</td>
       <td style="color:${info.cor};font-size:12px;font-weight:600">${info.label}</td>
