@@ -2887,6 +2887,7 @@ async function carregarVendasOnline() {
     renderListaProdutosEPA();
     if (statusEl) { statusEl.textContent = '🟢 Online'; statusEl.style.color = 'var(--jade)'; }
     atualizarTudo();
+    renderListaCatMP();
     renderGraficoVO();
     renderGraficoML();
   } catch(e) {
@@ -2957,7 +2958,6 @@ async function verificarSenha() {
     document.getElementById('loginOverlay').style.display = 'none';
     sessionStorage.setItem('starlecos_auth', '1');
     carregarVendasOnline();
-    renderListaCatMP();
   } else {
     document.getElementById('loginErro').style.display = 'block';
     document.getElementById('senhaInput').value = '';
@@ -2969,7 +2969,6 @@ async function verificarSenha() {
 if (sessionStorage.getItem('starlecos_auth') === '1') {
   document.getElementById('loginOverlay').style.display = 'none';
   carregarVendasOnline();
-  renderListaCatMP();
 }
 
 
