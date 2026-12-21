@@ -2197,10 +2197,17 @@
         <span class="table-total val-neg" id="totalContas">R$ 0,00</span>
       </div>
       <div style="padding:10px 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border)">
+        <input type="text" id="cp_busca" placeholder="🔎 Buscar por descrição ou fornecedor..." oninput="renderContas()"
+          style="flex:1;min-width:200px;font-family:Inter,sans-serif;font-size:12px;padding:7px 10px;border:1.5px solid var(--border);border-radius:7px;outline:none">
+        <select id="cp_filtro_categoria" onchange="renderContas()" style="font-family:Inter,sans-serif;font-size:12px;padding:7px 10px;border:1.5px solid var(--border);border-radius:7px;outline:none">
+          <option value="">Todas as categorias</option>
+        </select>
         <label style="display:flex;align-items:center;gap:6px;margin-bottom:0;cursor:pointer;font-size:12px;font-weight:600">
           <input type="checkbox" id="cp_filtro_classificar" onchange="renderContas()">
-          Mostrar só o que falta classificar a categoria
+          Só o que falta classificar
         </label>
+      </div>
+      <div style="padding:10px 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border)">
         <button onclick="toggleCatMP()" class="btn-add" style="background:var(--muted);padding:6px 12px;font-size:12px">⚙️ Gerenciar Categorias</button>
         <button onclick="sincronizarMPPagamentos()" id="btnSyncMP" class="btn-add jade" style="padding:6px 12px;font-size:12px;margin-left:auto">🔄 Buscar do Mercado Pago</button>
         <label class="btn-add" style="cursor:pointer;padding:6px 12px;font-size:12px;background:var(--muted)">
@@ -2209,9 +2216,16 @@
         </label>
         <span id="syncMPStatus" style="font-size:12px;color:var(--muted)"></span>
       </div>
+      <div id="cpLoteBar" style="display:none;padding:10px 16px;background:#FFF8E6;border-bottom:1px solid var(--border);align-items:center;gap:8px;flex-wrap:wrap">
+        <strong id="cpLoteContagem" style="font-size:12px"></strong>
+        <select id="cp_lote_categoria" style="font-family:Inter,sans-serif;font-size:12px;padding:6px 10px;border:1.5px solid var(--border);border-radius:7px;outline:none"></select>
+        <button class="btn-add jade" style="padding:6px 12px;font-size:12px" onclick="aplicarCategoriaEmLote()">Aplicar categoria</button>
+        <button class="btn-add" style="padding:6px 12px;font-size:12px;background:var(--muted)" onclick="limparSelecaoContas()">Cancelar seleção</button>
+      </div>
       <table>
         <thead>
           <tr>
+            <th><input type="checkbox" id="cp_check_todos" onchange="toggleSelecionarTodasContas(this)"></th>
             <th>Data</th>
             <th>Descrição</th>
             <th>Categoria</th>
@@ -2223,7 +2237,7 @@
           </tr>
         </thead>
         <tbody id="bodyContas">
-          <tr><td colspan="8"><div class="empty-state"><div class="empty-icon">📄</div><p>Nenhuma conta registrada</p></div></td></tr>
+          <tr><td colspan="9"><div class="empty-state"><div class="empty-icon">📄</div><p>Nenhuma conta registrada</p></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -2943,6 +2957,7 @@ async function verificarSenha() {
     document.getElementById('loginOverlay').style.display = 'none';
     sessionStorage.setItem('starlecos_auth', '1');
     carregarVendasOnline();
+    renderListaCatMP();
   } else {
     document.getElementById('loginErro').style.display = 'block';
     document.getElementById('senhaInput').value = '';
@@ -2954,6 +2969,7 @@ async function verificarSenha() {
 if (sessionStorage.getItem('starlecos_auth') === '1') {
   document.getElementById('loginOverlay').style.display = 'none';
   carregarVendasOnline();
+  renderListaCatMP();
 }
 
 
@@ -4284,22 +4300,37 @@ async function addContaPaga() {
   notify('✅ Despesa registrada!');
 }
 
+let _cpSelecionados = new Set();
+
 function renderContas() {
   const body = document.getElementById('bodyContas');
   const soClassificar = document.getElementById('cp_filtro_classificar').checked;
+  const categoriaFiltro = document.getElementById('cp_filtro_categoria').value;
+  const busca = dhNorm(document.getElementById('cp_busca').value.trim());
+
   let lista = dados.contasPagas.filter(v => dataNoFiltro(v.data));
   if (soClassificar) lista = lista.filter(v => v.categoria === 'A Classificar');
+  if (categoriaFiltro) lista = lista.filter(v => v.categoria === categoriaFiltro);
+  if (busca) lista = lista.filter(v => dhNorm(v.descricao || '').includes(busca) || dhNorm(v.fornecedor || '').includes(busca));
+
+  // Tira da seleção quem saiu da lista filtrada (evita "aplicar categoria"
+  // em conta que nem está mais visível na tela).
+  const idsVisiveis = new Set(lista.map(v => v.id));
+  [..._cpSelecionados].forEach(id => { if (!idsVisiveis.has(id)) _cpSelecionados.delete(id); });
+
   const total = lista.reduce((a,v) => a + v.valor, 0);
   document.getElementById('totalContas').textContent = fmt(total);
+  atualizarBarraLoteContas();
 
   if (!lista.length) {
-    body.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">📄</div><p>' +
-      (soClassificar ? 'Nada pendente de classificação 🎉' : 'Nenhuma conta no período') + '</p></div></td></tr>';
+    body.innerHTML = '<tr><td colspan="9"><div class="empty-state"><div class="empty-icon">📄</div><p>' +
+      (busca || categoriaFiltro || soClassificar ? 'Nada encontrado com esse filtro.' : 'Nenhuma conta no período') + '</p></div></td></tr>';
     return;
   }
 
   body.innerHTML = [...lista].sort((a,b) => b.data.localeCompare(a.data) || b.id-a.id).map(v => `
     <tr>
+      <td><input type="checkbox" class="cp-check" data-id="${v.id}" ${_cpSelecionados.has(v.id)?'checked':''} onchange="toggleSelecaoConta(${v.id}, this.checked)"></td>
       <td>${fmtData(v.data)}</td>
       <td>${v.descricao}</td>
       <td><span class="badge badge-red">${v.categoria}</span></td>
@@ -4312,6 +4343,57 @@ function renderContas() {
         <button class="btn-del" onclick="del('contasPagas',${v.id})">✕</button>
       </td>
     </tr>`).join('');
+
+  document.getElementById('cp_check_todos').checked = lista.length > 0 && lista.every(v => _cpSelecionados.has(v.id));
+}
+
+function toggleSelecaoConta(id, marcado) {
+  if (marcado) _cpSelecionados.add(id); else _cpSelecionados.delete(id);
+  document.getElementById('cp_check_todos').checked = [...document.querySelectorAll('.cp-check')].every(c => c.checked);
+  atualizarBarraLoteContas();
+}
+
+function toggleSelecionarTodasContas(checkboxTodos) {
+  document.querySelectorAll('.cp-check').forEach(c => {
+    c.checked = checkboxTodos.checked;
+    const id = Number(c.dataset.id);
+    if (checkboxTodos.checked) _cpSelecionados.add(id); else _cpSelecionados.delete(id);
+  });
+  atualizarBarraLoteContas();
+}
+
+function limparSelecaoContas() {
+  _cpSelecionados.clear();
+  renderContas();
+}
+
+function atualizarBarraLoteContas() {
+  const bar = document.getElementById('cpLoteBar');
+  if (_cpSelecionados.size > 0) {
+    bar.style.display = 'flex';
+    document.getElementById('cpLoteContagem').textContent = _cpSelecionados.size + ' selecionada(s):';
+  } else {
+    bar.style.display = 'none';
+  }
+}
+
+async function aplicarCategoriaEmLote() {
+  const categoria = document.getElementById('cp_lote_categoria').value;
+  if (!categoria) { notify('Selecione uma categoria.', 'err'); return; }
+  if (!_cpSelecionados.size) { notify('Nenhuma conta selecionada.', 'err'); return; }
+
+  const ids = [..._cpSelecionados];
+  try {
+    await sbPatch('contas_pagas', 'id=in.(' + ids.join(',') + ')', { categoria });
+  } catch(e) {
+    console.error(e);
+    notify('Erro ao aplicar categoria em lote.', 'err');
+    return;
+  }
+  ids.forEach(id => { const v = dados.contasPagas.find(x => x.id === id); if (v) v.categoria = categoria; });
+  _cpSelecionados.clear();
+  notify('✅ ' + ids.length + ' conta(s) movida(s) pra "' + categoria + '"!');
+  renderContas();
 }
 
 function editarContaPaga(id) {
@@ -6923,6 +7005,16 @@ function renderListaCatMP() {
   }).join('');
   const cpCat = document.getElementById('cp_categoria');
   if (cpCat) cpCat.innerHTML = lista.map(c => '<option value="'+c+'">'+c+'</option>').join('');
+
+  // Filtro de categoria (mantém a seleção atual) e select do "aplicar em lote"
+  const cpFiltro = document.getElementById('cp_filtro_categoria');
+  if (cpFiltro) {
+    const atual = cpFiltro.value;
+    cpFiltro.innerHTML = '<option value="">Todas as categorias</option>' + lista.map(c => '<option value="'+c+'">'+c+'</option>').join('');
+    if (lista.includes(atual)) cpFiltro.value = atual;
+  }
+  const cpLote = document.getElementById('cp_lote_categoria');
+  if (cpLote) cpLote.innerHTML = '<option value="">— Selecione —</option>' + lista.filter(c => c !== 'A Classificar').map(c => '<option value="'+c+'">'+c+'</option>').join('');
 }
 
 function adicionarCatMP() {
