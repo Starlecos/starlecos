@@ -6680,8 +6680,23 @@ async function importarExtratoMP(event) {
     const lines = text.split('\n').filter(l => l.trim());
     if (lines.length < 2) { notify('CSV sem dados válidos', 'err'); return; }
 
-    const sep     = lines[0].includes(';') ? ';' : ',';
-    const headers = lines[0].split(sep).map(function(h) {
+    // Achado real (21/12/2026): o extrato oficial do MP ("account_statement
+    // ....csv") vem com um bloco de resumo ANTES do cabeçalho de verdade —
+    //   INITIAL_BALANCE;CREDITS;DEBITS;FINAL_BALANCE
+    //   1.316,64;71.883,99;-72.700,48;500,15
+    //   RELEASE_DATE;TRANSACTION_TYPE;REFERENCE_ID;TRANSACTION_NET_AMOUNT;...
+    // Tratar a primeira linha como cabeçalho (como era antes) zerava 100%
+    // das linhas — nenhuma batia com "valor"/"data"/"descricao".
+    let headerIdx = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const low = lines[i].toLowerCase();
+      if (low.includes('release_date') || (low.includes('transaction_type') && low.includes('transaction_net_amount'))) {
+        headerIdx = i; break;
+      }
+    }
+
+    const sep     = lines[headerIdx].includes(';') ? ';' : ',';
+    const headers = lines[headerIdx].split(sep).map(function(h) {
       var norm = h.trim().replace(/"/g,'').toLowerCase().normalize('NFD');
       var out = '';
       for (var k = 0; k < norm.length; k++) {
@@ -6709,14 +6724,43 @@ async function importarExtratoMP(event) {
           return ano + '-' + mes + '-' + dia;
         }
       }
-      if (str.includes('-') && str.length >= 10) return str.slice(0,10);
+      if (str.includes('-')) {
+        const p = str.split('-');
+        // Extrato oficial do MP usa DD-MM-YYYY (com traço, não barra) —
+        // slice(0,10) direto (como antes) assumia que já vinha em ISO e
+        // guardava a data invertida, estragando filtro/ordenação por período.
+        if (p.length === 3 && p[0].length === 2 && p[2].length === 4) {
+          return p[2] + '-' + p[1].padStart(2,'0') + '-' + p[0].padStart(2,'0');
+        }
+        if (str.length >= 10) return str.slice(0,10);
+      }
       return hoje();
     }
 
-    function parseValor(str) {
+    // Preserva o sinal — precisa pra decidir se é despesa (negativo) antes
+    // de converter pra valor absoluto.
+    function parseValorComSinal(str) {
       if (!str) return 0;
-      const limpo = str.replace(/[R$\s]/g,'').replace(/\.(?=\d{3},)/g,'').replace(',','.');
-      return Math.abs(parseFloat(limpo)) || 0;
+      const neg = str.trim().startsWith('-');
+      const limpo = str.replace(/[R$\s-]/g,'').replace(/\.(?=\d{3},)/g,'').replace(',','.');
+      const n = parseFloat(limpo) || 0;
+      return neg ? -n : n;
+    }
+
+    // O extrato oficial do MP mistura entrada e saída no mesmo arquivo
+    // (venda liberada, Pix recebido, Pix enviado, pagamento de conta...).
+    // Esses prefixos de TRANSACTION_TYPE trazem o nome de quem recebeu
+    // junto — dá pra extrair um fornecedor legível.
+    const PREFIXOS_FORNECEDOR = [
+      'pix enviado', 'pagamento com pix', 'pagamento de conta',
+      'pagamento de fatura', 'debito por divida', 'dinheiro retido'
+    ];
+    function semAcento(s) { return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+    function extrairFornecedor(descNorm, descOriginal) {
+      for (const p of PREFIXOS_FORNECEDOR) {
+        if (descNorm.startsWith(p)) return descOriginal.slice(p.length).trim() || '—';
+      }
+      return '—';
     }
 
     // IDs já existentes em contas_pagas (pelo campo comprovante) pra não duplicar
@@ -6727,9 +6771,9 @@ async function importarExtratoMP(event) {
     } catch(e) { /* segue sem checar duplicidade se falhar */ }
 
     const lote = [];
-    let importados = 0, ignorados = 0;
+    let importados = 0, ignorados = 0, creditosPulados = 0;
 
-    for (let i = 1; i < lines.length; i++) {
+    for (let i = headerIdx + 1; i < lines.length; i++) {
       const cols = [];
       let cur = '', inQ = false;
       for (const c of lines[i]) {
@@ -6739,11 +6783,24 @@ async function importarExtratoMP(event) {
       }
       cols.push(cur.trim());
 
-      const opId      = col(cols, 'id da operacao', 'numero de operacao', 'nro operacao', 'id do pagamento', 'source_id', 'id');
-      const data      = parseData(col(cols, 'data de aprovacao', 'data', 'date'));
-      const descricao = col(cols, 'descricao', 'detalhe', 'description') || 'Pagamento Mercado Pago';
-      const fornecedor = col(cols, 'nome', 'destinatario', 'pagador', 'recebedor', 'payer') || '—';
-      const valor     = parseValor(col(cols, 'valor', 'valor liquido', 'valor bruto', 'amount'));
+      const opId         = col(cols, 'reference_id', 'id da operacao', 'numero de operacao', 'nro operacao', 'id do pagamento', 'source_id', 'id');
+      const data          = parseData(col(cols, 'release_date', 'data de aprovacao', 'data', 'date'));
+      const descOriginal  = col(cols, 'transaction_type', 'descricao', 'detalhe', 'description') || 'Pagamento Mercado Pago';
+      const descNorm      = semAcento(descOriginal);
+      const valorComSinal = parseValorComSinal(col(cols, 'transaction_net_amount', 'valor', 'valor liquido', 'valor bruto', 'amount'));
+
+      // Só conta como despesa o que sai da conta (negativo). Entrada (venda
+      // liberada, Pix recebido, estorno) é receita, não despesa — importar
+      // aqui contaria em dobro.
+      if (valorComSinal >= 0) { creditosPulados++; continue; }
+
+      // "Dinheiro reservado Cofrinho..." é a Starlecos guardando o próprio
+      // dinheiro no fundo de investimento — sai do saldo disponível, mas
+      // continua sendo dinheiro da empresa, não é despesa de verdade.
+      if (descNorm.startsWith('dinheiro reservado cofrinho')) { continue; }
+
+      const valor       = Math.abs(valorComSinal);
+      const fornecedor  = extrairFornecedor(descNorm, descOriginal);
       const comprovante = opId ? ('MP #' + opId) : ('MP-CSV-' + Date.now() + '-' + i);
 
       if (valor <= 0) { continue; }
@@ -6751,7 +6808,7 @@ async function importarExtratoMP(event) {
 
       lote.push({
         id: Date.now() + i,
-        data, descricao, categoria: 'A Classificar', valor,
+        data, descricao: descOriginal, categoria: 'A Classificar', valor,
         pagamento: 'Mercado Pago', fornecedor, comprovante
       });
       importados++;
@@ -6773,7 +6830,8 @@ async function importarExtratoMP(event) {
           body: JSON.stringify(parte)
         });
       }
-      notify('✅ ' + importados + ' pagamento(s) importado(s)' + (ignorados ? ' (' + ignorados + ' já existiam)' : '') + '!');
+      notify('✅ ' + importados + ' despesa(s) importada(s)' + (ignorados ? ' (' + ignorados + ' já existiam)' : '') +
+        (creditosPulados ? ' · ' + creditosPulados + ' entrada(s) ignorada(s) (não é despesa)' : '') + '!');
       await carregarVendasOnline();
     } catch(e) {
       console.error(e);
