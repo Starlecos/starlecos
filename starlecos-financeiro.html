@@ -1139,7 +1139,6 @@
     <button class="tab-btn" onclick="showTab('estoqueProdutoAcabado');carregarResumoEstoqueProdutoAcabado()">🏷️ Estoque Produto Acabado</button>
     <button class="tab-btn" onclick="showTab('projecaoCompras');carregarProjecaoCompras()">📈 Projeção de Compras</button>
     <button class="tab-btn" onclick="showTab('calendario')">📅 Calendário</button>
-    <button class="tab-btn" onclick="showTab('mpPagamentos');carregarMPPagamentos()">💸 MP Pagamentos</button>
   </div>
 
   <!-- ====== DASHBOARD ====== -->
@@ -2202,7 +2201,13 @@
           <input type="checkbox" id="cp_filtro_classificar" onchange="renderContas()">
           Mostrar só o que falta classificar a categoria
         </label>
-        <button onclick="toggleCatMP()" class="btn-add" style="background:var(--muted);padding:6px 12px;font-size:12px;margin-left:auto">⚙️ Gerenciar Categorias</button>
+        <button onclick="toggleCatMP()" class="btn-add" style="background:var(--muted);padding:6px 12px;font-size:12px">⚙️ Gerenciar Categorias</button>
+        <button onclick="sincronizarMPPagamentos()" id="btnSyncMP" class="btn-add jade" style="padding:6px 12px;font-size:12px;margin-left:auto">🔄 Buscar do Mercado Pago</button>
+        <label class="btn-add" style="cursor:pointer;padding:6px 12px;font-size:12px;background:var(--muted)">
+          📂 Importar Extrato (CSV)
+          <input type="file" accept=".csv" style="display:none" onchange="importarExtratoMP(event)">
+        </label>
+        <span id="syncMPStatus" style="font-size:12px;color:var(--muted)"></span>
       </div>
       <table>
         <thead>
@@ -2293,76 +2298,6 @@
   </div>
 
   <!-- ====== MP PAGAMENTOS ====== -->
-  <div class="tab-panel" id="panel-mpPagamentos">
-    <div class="section-header">
-      <div class="section-title">💸 Pagamentos Mercado Pago <span class="section-badge">Classificação automática</span></div>
-    </div>
-
-    <div class="ml-manual-note">
-      📱 <span>Clique em "Buscar do Mercado Pago" pra puxar os pagamentos enviados (despesas) direto da conta — entram como "A Classificar". Clique de novo sempre que quiser atualizar (não duplica o que já existe).</span>
-    </div>
-
-    <div class="ml-manual-note">
-      ⚠️ <span><strong>Pagamentos de antes de 2026 ou de outra conta:</strong> importe o extrato exportado do Mercado Pago (CSV/Excel) pra lançar manualmente. O sistema tenta reconhecer as colunas de data, descrição, valor e ID da operação automaticamente.</span>
-    </div>
-
-    <!-- GERENCIAR CATEGORIAS / IMPORTAR -->
-    <div style="margin-bottom:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <button onclick="toggleCatMP()" class="btn-add" style="background:var(--muted);padding:7px 14px;font-size:12px">⚙️ Gerenciar Categorias</button>
-      <button onclick="sincronizarMPPagamentos()" id="btnSyncMP" class="btn-add jade" style="padding:7px 14px;font-size:12px">🔄 Buscar do Mercado Pago</button>
-      <label class="btn-add" style="cursor:pointer;padding:7px 14px;font-size:12px;background:var(--muted)">
-        📂 Importar Extrato (CSV)
-        <input type="file" accept=".csv" style="display:none" onchange="importarExtratoMP(event)">
-      </label>
-      <span id="syncMPStatus" style="font-size:12px;color:var(--muted)"></span>
-    </div>
-
-    <div class="table-card">
-      <div class="table-header" style="display:flex;justify-content:space-between;align-items:center">
-        <span class="table-header-title">Pagamentos Pendentes de Classificação</span>
-        <button class="btn-add" onclick="carregarMPPagamentos()" style="padding:5px 12px;font-size:12px">🔄 Atualizar</button>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th>Data</th>
-            <th>Descrição</th>
-            <th>Fornecedor</th>
-            <th>Valor</th>
-            <th>Categoria</th>
-            <th>Observação</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody id="bodyMPPendentes">
-          <tr><td colspan="7"><div class="empty-state"><div class="empty-icon">💸</div><p>Nenhum pagamento pendente</p></div></td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <br>
-
-    <div class="table-card">
-      <div class="table-header">
-        <span class="table-header-title">Pagamentos Já Classificados</span>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th>Data</th>
-            <th>Descrição</th>
-            <th>Fornecedor</th>
-            <th>Valor</th>
-            <th>Categoria</th>
-            <th>Observação</th>
-          </tr>
-        </thead>
-        <tbody id="bodyMPClassificados">
-          <tr><td colspan="6"><div class="empty-state"><div class="empty-icon">✅</div><p>Nenhum pagamento classificado ainda</p></div></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
 
 </main>
 
@@ -6872,7 +6807,6 @@ async function sincronizarMPPagamentos() {
     }
     statusEl.textContent = '';
     notify('✅ Sincronizado! ' + totalEncontrados + ' pagamento(s) de despesa encontrado(s) (novos ou já existentes não duplicam).');
-    await carregarMPPagamentos();
     await carregarVendasOnline();
   } catch (e) {
     statusEl.textContent = '';
@@ -6882,23 +6816,11 @@ async function sincronizarMPPagamentos() {
   }
 }
 
-// ====== MP PAGAMENTOS ======
-// Vive só em contas_pagas (achado real 21/12/2026: ter mp_pagamentos_pendentes
-// como tabela separada era duplicação sem necessidade — essa aba é só um
-// FILTRO sobre contas_pagas: "A Classificar" = pendente, qualquer outra
-// categoria = já classificado, mas continua editável depois se precisar
-// corrigir).
-async function carregarMPPagamentos() {
-  try {
-    const todos = await sbGetAll('contas_pagas', 'select=*&pagamento=eq.Mercado Pago&order=data.desc');
-    renderMPPendentes(todos.filter(p => p.categoria === 'A Classificar'));
-    renderMPClassificados(todos.filter(p => p.categoria !== 'A Classificar'));
-  } catch(e) {
-    console.warn('Erro carregar MP pagamentos:', e);
-    notify('⚠️ Não consegui carregar os pagamentos do Mercado Pago (' + e.message + ').', 'err');
-  }
-}
-
+// ====== CATEGORIAS DE DESPESA (usado por Contas Pagas) ======
+// Achado real (28/12/2026): a aba "MP Pagamentos" (tabela separada
+// mp_pagamentos_pendentes, depois virou só um filtro) acabou duplicando
+// exatamente o que Contas Pagas já fazia (listar, classificar, editar
+// categoria) — removida. Tudo isso vive só em Contas Pagas agora.
 const CAT_MP_KEY = 'starlecos_categorias_despesa'; // chave unificada
 const CAT_MP_PADRAO = [
   'A Classificar',
@@ -6941,8 +6863,6 @@ function renderListaCatMP() {
     return '<span style="display:inline-flex;align-items:center;gap:6px;background:#E8EEF7;border:1px solid #C0CCDE;color:var(--navy);border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600">' +
       c + '<button onclick="removerCatMP(' + i + ')" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:13px;padding:0;line-height:1">✕</button></span>';
   }).join('');
-  // Atualizar todos os selects de categoria na tela (MP e Contas Pagas)
-  atualizarSelectsCatMP();
   const cpCat = document.getElementById('cp_categoria');
   if (cpCat) cpCat.innerHTML = lista.map(c => '<option value="'+c+'">'+c+'</option>').join('');
 }
@@ -6968,104 +6888,6 @@ function removerCatMP(idx) {
   renderListaCatMP();
 }
 
-function atualizarSelectsCatMP() {
-  const lista = getCatMP();
-  const opts  = '<option value="">— Selecione —</option>' +
-    lista.map(c => '<option value="' + c + '">' + c + '</option>').join('');
-  document.querySelectorAll('[id^="cat_mp_"]').forEach(function(sel) {
-    const val = sel.value;
-    sel.innerHTML = opts;
-    if (val) sel.value = val;
-  });
-}
-
-function renderMPPendentes(lista) {
-  const body = document.getElementById('bodyMPPendentes');
-  if (!lista.length) {
-    body.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-icon">✅</div><p>Nenhum pagamento pendente de classificação</p></div></td></tr>';
-    return;
-  }
-  body.innerHTML = lista.map(p => `
-    <tr>
-      <td>${fmtData(p.data)}</td>
-      <td style="font-weight:600">${p.descricao||'—'}</td>
-      <td style="font-size:12px;color:var(--muted)">${p.fornecedor||'—'}</td>
-      <td class="val-neg"><strong>− ${fmt(p.valor)}</strong></td>
-      <td>
-        <select id="cat_mp_${p.id}" style="font-family:Inter,sans-serif;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;outline:none">
-          <option value="">— Selecione —</option>
-          ${getCatMP().filter(c => c !== 'A Classificar').map(c => `<option value="${c}">${c}</option>`).join('')}
-        </select>
-      </td>
-      <td>
-        <input type="text" id="obs_mp_${p.id}" placeholder="Opcional" style="font-family:Inter,sans-serif;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;outline:none;width:140px">
-      </td>
-      <td>
-        <button class="btn-add jade" style="padding:5px 12px;font-size:12px" onclick="classificarMP(${p.id},'${(p.descricao||'').replace(/'/g,"\\'")}')">✅ Classificar</button>
-      </td>
-    </tr>`).join('');
-}
-
-function renderMPClassificados(lista) {
-  const body = document.getElementById('bodyMPClassificados');
-  if (!lista.length) {
-    body.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">✅</div><p>Nenhum pagamento classificado ainda</p></div></td></tr>';
-    return;
-  }
-  body.innerHTML = lista.map(p => `
-    <tr>
-      <td>${fmtData(p.data)}</td>
-      <td>${p.descricao||'—'}</td>
-      <td style="font-size:12px;color:var(--muted)">${p.fornecedor||'—'}</td>
-      <td class="val-neg">− ${fmt(p.valor)}</td>
-      <td style="display:flex;align-items:center;gap:6px">
-        <select id="cat_mp_edit_${p.id}" style="font-family:Inter,sans-serif;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;outline:none">
-          ${getCatMP().map(c => `<option value="${c}" ${c===p.categoria?'selected':''}>${c}</option>`).join('')}
-        </select>
-        <button class="btn-add" style="padding:4px 8px;font-size:11px" onclick="salvarCategoriaMP(${p.id})" title="Corrigir categoria">💾</button>
-      </td>
-      <td style="font-size:12px;color:var(--muted)">—</td>
-    </tr>`).join('');
-}
-
-// Classifica: sai da lista de pendentes assim que a categoria deixa de ser
-// "A Classificar" — continua em contas_pagas, só muda de aba (vira editável
-// em "Já classificados", não trava a correção posterior).
-async function classificarMP(id, descricao) {
-  const categoria = document.getElementById('cat_mp_' + id).value;
-  const obs       = document.getElementById('obs_mp_' + id).value.trim();
-  if (!categoria) { notify('Selecione uma categoria.', 'err'); return; }
-
-  try {
-    await fetch(SUPABASE_URL + '/rest/v1/contas_pagas?id=eq.' + id, {
-      method: 'PATCH', headers: { ...SB_HEADERS, 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ categoria, descricao: descricao + (obs ? ' — ' + obs : '') })
-    });
-    notify('✅ Categoria atualizada!');
-    await carregarMPPagamentos();
-    await carregarVendasOnline();
-  } catch(e) {
-    notify('Erro ao classificar', 'err');
-    console.error(e);
-  }
-}
-
-// Corrige a categoria de um pagamento já classificado, sem mexer no resto.
-async function salvarCategoriaMP(id) {
-  const categoria = document.getElementById('cat_mp_edit_' + id).value;
-  try {
-    await fetch(SUPABASE_URL + '/rest/v1/contas_pagas?id=eq.' + id, {
-      method: 'PATCH', headers: { ...SB_HEADERS, 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ categoria })
-    });
-    notify('✅ Categoria corrigida!');
-    await carregarMPPagamentos();
-    await carregarVendasOnline();
-  } catch(e) {
-    notify('Erro ao corrigir categoria', 'err');
-    console.error(e);
-  }
-}
 
 // ====== CONFECÇÃO ======
 const TAMANHOS_A = ['PP','P','M','G','GG'];
