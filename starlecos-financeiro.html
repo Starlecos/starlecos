@@ -2123,7 +2123,8 @@
     </div>
 
     <div class="form-card">
-      <h3>💸 Registrar Conta Paga</h3>
+      <h3 id="cpFormTitle">💸 Registrar Conta Paga</h3>
+      <input type="hidden" id="cp_edit_id" value="">
       <div class="form-row">
         <div class="field">
           <label>Data do Pagamento</label>
@@ -2153,6 +2154,7 @@
             <option value="Crédito">Crédito</option>
             <option value="Dinheiro">Dinheiro</option>
             <option value="Transferência">Transferência</option>
+            <option value="Mercado Pago">Mercado Pago</option>
           </select>
         </div>
         <div class="field">
@@ -2164,7 +2166,8 @@
           <input type="text" id="cp_comprovante" placeholder="Opcional">
         </div>
       </div>
-      <button class="btn-add rose" onclick="addContaPaga()">＋ Registrar Despesa</button>
+      <button class="btn-add rose" id="btnSalvarContaPaga" onclick="addContaPaga()">＋ Registrar Despesa</button>
+      <button class="btn-add" id="btnCancelarEdicaoCP" style="display:none;background:var(--muted)" onclick="cancelarEdicaoContaPaga()">Cancelar edição</button>
     </div>
 
     <div class="table-card">
@@ -4278,6 +4281,7 @@ async function revisarCampanhaAgora(campanhaId) {
 
 // ====== CONTAS PAGAS ======
 async function addContaPaga() {
+  const editId = document.getElementById('cp_edit_id').value;
   const data = document.getElementById('cp_data').value;
   const descricao = document.getElementById('cp_descricao').value.trim();
   const categoria = document.getElementById('cp_categoria').value;
@@ -4288,6 +4292,24 @@ async function addContaPaga() {
 
   if (!data || !descricao || valor <= 0) {
     notify('Preencha: data, descrição e valor.', 'err'); return;
+  }
+
+  if (editId) {
+    const id = Number(editId);
+    const atualizada = { data, descricao, categoria, valor, pagamento, fornecedor, comprovante };
+    try {
+      await sbPatch('contas_pagas', 'id=eq.' + id, atualizada);
+    } catch (e) {
+      console.error('Erro ao atualizar despesa no Supabase:', e);
+      notify('⚠️ Erro ao salvar alterações — tente de novo.', 'err');
+      return;
+    }
+    const idx = dados.contasPagas.findIndex(v => v.id === id);
+    if (idx >= 0) dados.contasPagas[idx] = { id, ...atualizada };
+    salvar();
+    cancelarEdicaoContaPaga();
+    notify('✅ Despesa atualizada!');
+    return;
   }
 
   const nova = { id: Date.now(), data, descricao, categoria, valor, pagamento, fornecedor, comprovante };
@@ -4327,8 +4349,41 @@ function renderContas() {
       <td>${v.pagamento}</td>
       <td style="font-size:12px;color:var(--muted)">${v.comprovante || '—'}</td>
       <td class="val-neg"><strong>${fmt(v.valor)}</strong></td>
-      <td><button class="btn-del" onclick="del('contasPagas',${v.id})">✕</button></td>
+      <td style="display:flex;gap:4px">
+        <button class="btn-add" style="padding:4px 8px;font-size:11px" onclick="editarContaPaga(${v.id})" title="Editar">✏️</button>
+        <button class="btn-del" onclick="del('contasPagas',${v.id})">✕</button>
+      </td>
     </tr>`).join('');
+}
+
+function editarContaPaga(id) {
+  const v = dados.contasPagas.find(x => x.id === id);
+  if (!v) { notify('Registro não encontrado (recarregue a página).', 'err'); return; }
+  document.getElementById('cp_edit_id').value = v.id;
+  document.getElementById('cp_data').value = v.data;
+  document.getElementById('cp_descricao').value = v.descricao || '';
+  document.getElementById('cp_categoria').value = v.categoria || '';
+  document.getElementById('cp_valor').value = v.valor;
+  document.getElementById('cp_pagamento').value = v.pagamento || 'PIX';
+  document.getElementById('cp_fornecedor').value = v.fornecedor || '';
+  document.getElementById('cp_comprovante').value = v.comprovante || '';
+  document.getElementById('cpFormTitle').textContent = '✏️ Editar Conta Paga';
+  document.getElementById('btnSalvarContaPaga').textContent = '💾 Salvar Alterações';
+  document.getElementById('btnCancelarEdicaoCP').style.display = 'inline-block';
+  window.scrollTo({ top: document.getElementById('cpFormTitle').offsetTop - 100, behavior: 'smooth' });
+}
+
+function cancelarEdicaoContaPaga() {
+  document.getElementById('cp_edit_id').value = '';
+  document.getElementById('cp_data').value = '';
+  document.getElementById('cp_descricao').value = '';
+  document.getElementById('cp_valor').value = '';
+  document.getElementById('cp_pagamento').value = 'PIX';
+  document.getElementById('cp_fornecedor').value = '';
+  document.getElementById('cp_comprovante').value = '';
+  document.getElementById('cpFormTitle').textContent = '💸 Registrar Conta Paga';
+  document.getElementById('btnSalvarContaPaga').textContent = '＋ Registrar Despesa';
+  document.getElementById('btnCancelarEdicaoCP').style.display = 'none';
 }
 
 // ====== DELETE ======
