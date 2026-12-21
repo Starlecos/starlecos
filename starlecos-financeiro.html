@@ -1018,7 +1018,7 @@
   }
   .detalhes-box h3 { font-size:16px; font-weight:800; color:#0F2D5C; margin-bottom:14px; }
   /* Mesmo padrão de overlay, reusado pro gerenciador de categorias — achado
-     real (28/12/2026): antes esse modal ficava dentro da aba MP Pagamentos
+     real (21/12/2026): antes esse modal ficava dentro da aba MP Pagamentos
      (.tab-panel), então chamar "Gerenciar Categorias" de Contas Pagas não
      aparecia (o ancestral tinha display:none). */
   #catMPOverlay {
@@ -6817,7 +6817,7 @@ async function sincronizarMPPagamentos() {
 }
 
 // ====== CATEGORIAS DE DESPESA (usado por Contas Pagas) ======
-// Achado real (28/12/2026): a aba "MP Pagamentos" (tabela separada
+// Achado real (21/12/2026): a aba "MP Pagamentos" (tabela separada
 // mp_pagamentos_pendentes, depois virou só um filtro) acabou duplicando
 // exatamente o que Contas Pagas já fazia (listar, classificar, editar
 // categoria) — removida. Tudo isso vive só em Contas Pagas agora.

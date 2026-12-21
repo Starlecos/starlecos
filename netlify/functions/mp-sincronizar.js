@@ -63,8 +63,17 @@ exports.handler = async function(event) {
         ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(dataRaw))
         : '';
       const valor = Math.abs(pag.transaction_amount || 0);
-      const descricao = pag.description || 'Pagamento MP #' + pag.id;
-      const fornecedor = (pag.collector && pag.collector.email) ? pag.collector.email : '—';
+      // Achado real (21/12/2026): PIX enviado vem com payment_method_id='pix'
+      // e description SEMPRE null na API do MP — sem isso, caía no genérico
+      // "Pagamento MP #123" e ficava impossível de achar/reconhecer como PIX
+      // na tela. O alias (chave PIX usada) às vezes aparece em
+      // bank_info.collector, o resto normalmente vem tudo null.
+      const bankInfo = pag.point_of_interaction && pag.point_of_interaction.transaction_data &&
+        pag.point_of_interaction.transaction_data.bank_info && pag.point_of_interaction.transaction_data.bank_info.collector;
+      const aliasPix = bankInfo && (bankInfo.account_holder_name || bankInfo.long_name || bankInfo.account_alias);
+      const descricao = pag.description ||
+        (pag.payment_method_id === 'pix' ? 'PIX enviado' + (aliasPix ? ' — ' + aliasPix : '') : 'Pagamento MP #' + pag.id);
+      const fornecedor = (pag.collector && pag.collector.email) ? pag.collector.email : (aliasPix || '—');
 
       // Só contas_pagas (achado real 21/12/2026: mp_pagamentos_pendentes era
       // tabela duplicada sem necessidade — a aba MP Pagamentos agora é só um
