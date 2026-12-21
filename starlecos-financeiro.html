@@ -1017,6 +1017,15 @@
     box-shadow:0 20px 60px rgba(0,0,0,0.3);
   }
   .detalhes-box h3 { font-size:16px; font-weight:800; color:#0F2D5C; margin-bottom:14px; }
+  /* Mesmo padrão de overlay, reusado pro gerenciador de categorias — achado
+     real (28/12/2026): antes esse modal ficava dentro da aba MP Pagamentos
+     (.tab-panel), então chamar "Gerenciar Categorias" de Contas Pagas não
+     aparecia (o ancestral tinha display:none). */
+  #catMPOverlay {
+    display:none; position:fixed; inset:0; z-index:9998;
+    background:rgba(15,45,92,0.55);
+    align-items:center; justify-content:center; padding:24px;
+  }
   .detalhes-box .detalhes-conteudo { font-size:13px; line-height:1.5; white-space:pre-wrap; }
   .detalhes-box .btn-fechar-detalhes {
     margin-top:18px; background:#EEF3F9; color:#0F2D5C; border:none;
@@ -1033,6 +1042,19 @@
     <h3 id="detalhesTitulo"></h3>
     <div class="detalhes-conteudo" id="detalhesConteudo"></div>
     <button class="btn-fechar-detalhes" onclick="fecharDetalhesModal()">Fechar</button>
+  </div>
+</div>
+
+<!-- ===== MODAL GERENCIAR CATEGORIAS DE DESPESA (Contas Pagas / MP Pagamentos) ===== -->
+<div id="catMPOverlay" onclick="if(event.target===this)toggleCatMP()">
+  <div class="detalhes-box" style="max-width:420px">
+    <h3>⚙️ Categorias de Despesa</h3>
+    <div id="listaCatMP" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;min-height:30px"></div>
+    <div style="display:flex;gap:8px">
+      <input type="text" id="novaCatMPInput" placeholder="Ex: Embalagens, Energia elétrica..." style="flex:1;font-family:Inter,sans-serif;font-size:13px;padding:7px 10px;border:1.5px solid var(--border);border-radius:7px;outline:none">
+      <button class="btn-add jade" onclick="adicionarCatMP()">＋ Adicionar</button>
+    </div>
+    <button class="btn-fechar-detalhes" onclick="toggleCatMP()">Fechar</button>
   </div>
 </div>
 
@@ -2175,6 +2197,13 @@
         <span class="table-header-title">Contas Pagas</span>
         <span class="table-total val-neg" id="totalContas">R$ 0,00</span>
       </div>
+      <div style="padding:10px 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border)">
+        <label style="display:flex;align-items:center;gap:6px;margin-bottom:0;cursor:pointer;font-size:12px;font-weight:600">
+          <input type="checkbox" id="cp_filtro_classificar" onchange="renderContas()">
+          Mostrar só o que falta classificar a categoria
+        </label>
+        <button onclick="toggleCatMP()" class="btn-add" style="background:var(--muted);padding:6px 12px;font-size:12px;margin-left:auto">⚙️ Gerenciar Categorias</button>
+      </div>
       <table>
         <thead>
           <tr>
@@ -2286,15 +2315,6 @@
         <input type="file" accept=".csv" style="display:none" onchange="importarExtratoMP(event)">
       </label>
       <span id="syncMPStatus" style="font-size:12px;color:var(--muted)"></span>
-    </div>
-
-    <div id="modalCatMP" style="display:none;background:#F7FAFD;border:1.5px dashed var(--border);border-radius:10px;padding:16px;margin-bottom:16px">
-      <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:10px">⚙️ Categorias de Despesa</div>
-      <div id="listaCatMP" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;min-height:30px"></div>
-      <div style="display:flex;gap:8px">
-        <input type="text" id="novaCatMPInput" placeholder="Ex: Embalagens, Energia elétrica..." style="flex:1;font-family:Inter,sans-serif;font-size:13px;padding:7px 10px;border:1.5px solid var(--border);border-radius:7px;outline:none">
-        <button class="btn-add jade" onclick="adicionarCatMP()">＋ Adicionar</button>
-      </div>
     </div>
 
     <div class="table-card">
@@ -4331,12 +4351,15 @@ async function addContaPaga() {
 
 function renderContas() {
   const body = document.getElementById('bodyContas');
-  const lista = dados.contasPagas.filter(v => dataNoFiltro(v.data));
+  const soClassificar = document.getElementById('cp_filtro_classificar').checked;
+  let lista = dados.contasPagas.filter(v => dataNoFiltro(v.data));
+  if (soClassificar) lista = lista.filter(v => v.categoria === 'A Classificar');
   const total = lista.reduce((a,v) => a + v.valor, 0);
   document.getElementById('totalContas').textContent = fmt(total);
 
   if (!lista.length) {
-    body.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">📄</div><p>Nenhuma conta no período</p></div></td></tr>';
+    body.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">📄</div><p>' +
+      (soClassificar ? 'Nada pendente de classificação 🎉' : 'Nenhuma conta no período') + '</p></div></td></tr>';
     return;
   }
 
@@ -6905,8 +6928,8 @@ function salvarCatMP(lista) {
 }
 
 function toggleCatMP() {
-  var el = document.getElementById('modalCatMP');
-  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+  var el = document.getElementById('catMPOverlay');
+  el.style.display = (el.style.display === 'flex') ? 'none' : 'flex';
   renderListaCatMP();
 }
 
