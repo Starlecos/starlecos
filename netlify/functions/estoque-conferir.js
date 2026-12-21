@@ -104,10 +104,18 @@ exports.handler = async function(event) {
     // 4) Compara
     const divergentes = [];
     let semLeitura = 0;
+    let mortosIgnorados = 0;
     listagens.forEach(l => {
       if (!(l.sku in interno)) return; // SKU sem linha no estoque interno — outro problema, não é divergência de quantidade
       const item = mlPorItem[l.ml_item_id];
       if (!item) { semLeitura++; return; }
+      // "inactive"/"closed" é estado terminal (inclui excluído pelo vendedor —
+      // achado real 14/12/2026: anúncio apagado no painel do ML vira
+      // status=inactive, sub_status inclui "deleted") — nunca mais vai vender,
+      // então o estoque dele divergir do interno não significa nada. Sem isso,
+      // um anúncio excluído fica acusado como "divergência pra sempre" (nem o
+      // próprio ML deixa reativar/corrigir um item nesse estado).
+      if (item.status === 'inactive' || item.status === 'closed') { mortosIgnorados++; return; }
       let mlQtd = item.available_quantity;
       if (l.ml_variation_id) {
         const v = (item.variations || []).find(v => v.id === l.ml_variation_id);
@@ -131,7 +139,7 @@ exports.handler = async function(event) {
 
     return {
       statusCode: 200, headers,
-      body: JSON.stringify({ offset, total_lidos: listagens.length, fim: listagens.length < limit, sem_leitura: semLeitura, divergentes })
+      body: JSON.stringify({ offset, total_lidos: listagens.length, fim: listagens.length < limit, sem_leitura: semLeitura, mortos_ignorados: mortosIgnorados, divergentes })
     };
   } catch (e) {
     return { statusCode: 500, headers, body: JSON.stringify({ error: e.message }) };

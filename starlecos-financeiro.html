@@ -2267,20 +2267,22 @@
     </div>
 
     <div class="ml-manual-note">
-      📱 <span>Os pagamentos enviados via Mercado Pago entram automaticamente como despesa (categoria "A Classificar"). Use a lista abaixo só pra refinar a categoria de cada um.</span>
+      📱 <span>Clique em "Buscar do Mercado Pago" pra puxar os pagamentos enviados (despesas) direto da conta — entram como "A Classificar". Clique de novo sempre que quiser atualizar (não duplica o que já existe).</span>
     </div>
 
     <div class="ml-manual-note">
-      ⚠️ <span><strong>Pagamentos de antes da automação ligar:</strong> importe o extrato exportado do Mercado Pago (CSV/Excel) pra lançar retroativamente. O sistema tenta reconhecer as colunas de data, descrição, valor e ID da operação automaticamente.</span>
+      ⚠️ <span><strong>Pagamentos de antes de 2026 ou de outra conta:</strong> importe o extrato exportado do Mercado Pago (CSV/Excel) pra lançar manualmente. O sistema tenta reconhecer as colunas de data, descrição, valor e ID da operação automaticamente.</span>
     </div>
 
     <!-- GERENCIAR CATEGORIAS / IMPORTAR -->
     <div style="margin-bottom:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <button onclick="toggleCatMP()" class="btn-add" style="background:var(--muted);padding:7px 14px;font-size:12px">⚙️ Gerenciar Categorias</button>
-      <label class="btn-add jade" style="cursor:pointer;padding:7px 14px;font-size:12px">
-        📂 Importar Extrato do Mercado Pago
+      <button onclick="sincronizarMPPagamentos()" id="btnSyncMP" class="btn-add jade" style="padding:7px 14px;font-size:12px">🔄 Buscar do Mercado Pago</button>
+      <label class="btn-add" style="cursor:pointer;padding:7px 14px;font-size:12px;background:var(--muted)">
+        📂 Importar Extrato (CSV)
         <input type="file" accept=".csv" style="display:none" onchange="importarExtratoMP(event)">
       </label>
+      <span id="syncMPStatus" style="font-size:12px;color:var(--muted)"></span>
     </div>
 
     <div id="modalCatMP" style="display:none;background:#F7FAFD;border:1.5px dashed var(--border);border-radius:10px;padding:16px;margin-bottom:16px">
@@ -5411,7 +5413,7 @@ async function conferirEstoqueCanais() {
   btn.disabled = true;
   box.style.display = 'block';
   _divergenciasCanais = [];
-  let offset = 0, lidos = 0, semLeitura = 0;
+  let offset = 0, lidos = 0, semLeitura = 0, mortosIgnorados = 0;
   try {
     while (true) {
       box.innerHTML = '<div class="form-card" style="padding:14px 18px">🔍 Conferindo anúncios do Mercado Livre... ' + lidos + ' lidos</div>';
@@ -5420,38 +5422,72 @@ async function conferirEstoqueCanais() {
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       lidos += data.total_lidos;
       semLeitura += data.sem_leitura || 0;
+      mortosIgnorados += data.mortos_ignorados || 0;
       _divergenciasCanais.push(...data.divergentes);
       if (data.fim) break;
       offset += 100;
     }
-    renderConferirCanais(lidos, semLeitura);
+    renderConferirCanais(lidos, semLeitura, mortosIgnorados);
   } catch (e) {
     box.innerHTML = '<div class="form-card" style="padding:14px 18px;color:var(--rose)">Erro ao conferir: ' + e.message + '</div>';
   }
   btn.disabled = false;
 }
 
-function renderConferirCanais(lidos, semLeitura) {
+function renderConferirCanais(lidos, semLeitura, mortosIgnorados) {
   const box = document.getElementById('conferirCanaisResultado');
-  const aviso = semLeitura ? ' · ' + semLeitura + ' anúncio(s) que o ML não devolveu (não conferidos)' : '';
+  const aviso = (semLeitura ? ' · ' + semLeitura + ' anúncio(s) que o ML não devolveu (não conferidos)' : '') +
+    (mortosIgnorados ? ' · ' + mortosIgnorados + ' excluído(s)/inativo(s) no ML (ignorados, nunca mais vão vender)' : '');
   if (!_divergenciasCanais.length) {
     box.innerHTML = '<div class="form-card" style="padding:14px 18px;color:var(--jade)">✅ ' + lidos + ' anúncios conferidos — estoque do Mercado Livre bate com o interno' + aviso + '.</div>';
     return;
   }
-  const linhas = _divergenciasCanais.map(d =>
+
+  // "under_review" = o próprio ML bloqueia QUALQUER alteração nesse anúncio
+  // (achado real 14/12/2026, testado direto na API: nem mudar a quantidade pro
+  // mesmo valor que já está lá, nem pausar/fechar o anúncio — tudo recusado
+  // com "is not modifiable" enquanto está nesse status). Em todos os casos
+  // vistos até agora é uma DUPLICATA de um anúncio ativo do mesmo SKU que já
+  // está com o estoque certo — o produto continua vendendo normal pelo outro.
+  // Não faz sentido misturar com divergência de verdade corrigível: o botão
+  // "Corrigir todos" nunca vai resolver esses, e ficar tentando só confunde.
+  const bloqueadas = _divergenciasCanais.filter(d => d.status_ml === 'under_review');
+  const corrigiveis = _divergenciasCanais.filter(d => d.status_ml !== 'under_review');
+
+  const linhasCorrigiveis = corrigiveis.map(d =>
     '<tr><td style="font-family:monospace;font-size:12px">' + d.sku + '</td>' +
     '<td style="font-size:12px">' + d.ml_item_id + (d.ml_variation_id ? ' / var ' + d.ml_variation_id : '') + '<br><span style="color:var(--muted)">' + (d.titulo || '') + '</span></td>' +
     '<td>' + d.interno + '</td><td class="val-neg"><strong>' + d.ml + '</strong></td>' +
     '<td style="font-size:12px">' + (d.status_ml || '—') + '</td></tr>').join('');
-  box.innerHTML = '<div class="table-card"><div class="table-header">' +
-    '<span class="table-header-title">⚠️ ' + _divergenciasCanais.length + ' anúncio(s) com estoque diferente do interno (de ' + lidos + ' conferidos' + aviso + ')</span>' +
-    '<button class="btn-add jade" style="padding:6px 14px;font-size:12px" id="btnCorrigirCanais" onclick="corrigirDivergenciasCanais()">🔧 Corrigir todos (empurrar estoque interno)</button></div>' +
-    '<table><thead><tr><th>SKU</th><th>Anúncio ML</th><th>Interno</th><th>ML tem</th><th>Status ML</th></tr></thead><tbody>' + linhas + '</tbody></table></div>';
+
+  let html = '';
+  if (corrigiveis.length) {
+    html += '<div class="table-card"><div class="table-header">' +
+      '<span class="table-header-title">⚠️ ' + corrigiveis.length + ' anúncio(s) com estoque diferente do interno — corrigível (de ' + lidos + ' conferidos' + aviso + ')</span>' +
+      '<button class="btn-add jade" style="padding:6px 14px;font-size:12px" id="btnCorrigirCanais" onclick="corrigirDivergenciasCanais()">🔧 Corrigir todos (empurrar estoque interno)</button></div>' +
+      '<table><thead><tr><th>SKU</th><th>Anúncio ML</th><th>Interno</th><th>ML tem</th><th>Status ML</th></tr></thead><tbody>' + linhasCorrigiveis + '</tbody></table></div>';
+  } else {
+    html += '<div class="form-card" style="padding:14px 18px;color:var(--jade)">✅ Nenhuma divergência corrigível (de ' + lidos + ' conferidos' + aviso + ') — só sobraram as bloqueadas pelo ML abaixo.</div>';
+  }
+
+  if (bloqueadas.length) {
+    const linhasBloqueadas = bloqueadas.map(d =>
+      '<tr><td style="font-family:monospace;font-size:12px">' + d.sku + '</td>' +
+      '<td style="font-size:12px">' + d.ml_item_id + (d.ml_variation_id ? ' / var ' + d.ml_variation_id : '') + '<br><span style="color:var(--muted)">' + (d.titulo || '') + '</span></td>' +
+      '<td>' + d.interno + '</td><td class="val-neg"><strong>' + d.ml + '</strong></td></tr>').join('');
+    html += '<div class="table-card" style="margin-top:14px;opacity:0.85"><div class="table-header">' +
+      '<span class="table-header-title">🔒 ' + bloqueadas.length + ' anúncio(s) bloqueado(s) pelo ML (under_review) — sem ação possível aqui</span></div>' +
+      '<div style="padding:8px 16px;font-size:12px;color:var(--muted)">O Mercado Livre recusa qualquer alteração nesses anúncios (nem estoque, nem pausar/fechar) até a revisão deles ser resolvida direto no painel do ML (Reputação → Infrações). São duplicatas de anúncios ativos do mesmo SKU que já vendem com o estoque certo — o número errado aqui não afeta a venda.</div>' +
+      '<table><thead><tr><th>SKU</th><th>Anúncio ML</th><th>Interno</th><th>ML tem</th></tr></thead><tbody>' + linhasBloqueadas + '</tbody></table></div>';
+  }
+
+  box.innerHTML = html;
 }
 
 async function corrigirDivergenciasCanais() {
   const btn = document.getElementById('btnCorrigirCanais');
-  const skus = [...new Set(_divergenciasCanais.map(d => d.sku))];
+  const skus = [...new Set(_divergenciasCanais.filter(d => d.status_ml !== 'under_review').map(d => d.sku))];
+  if (!skus.length) { notify('Nenhuma divergência corrigível — as que sobraram estão bloqueadas pelo ML.', 'err'); return; }
   if (!confirm('Empurrar o estoque interno pro ML/Shopify de ' + skus.length + ' SKU(s)? O estoque interno é a fonte da verdade — o do ML será sobrescrito.\n\nConfira antes se o título do anúncio bate com o SKU (cor/estampa/tamanho): se o anúncio estiver ligado ao SKU errado, isso escreve o número errado nele.')) return;
   btn.disabled = true;
   let ok = 0, falhou = [];
@@ -6735,15 +6771,50 @@ async function importarExtratoMP(event) {
   reader.readAsText(file, 'ISO-8859-1');
 }
 
+// ====== BUSCAR PAGAMENTOS DIRETO DA API DO MERCADO PAGO ======
+// Puxa ativamente em vez de depender do webhook (achado real 21/12/2026: o
+// webhook nunca recebeu nada, mp_pagamentos_pendentes ficou vazio desde
+// sempre enquanto a conta real tinha milhares de pagamentos).
+async function sincronizarMPPagamentos() {
+  const btn = document.getElementById('btnSyncMP');
+  const statusEl = document.getElementById('syncMPStatus');
+  btn.disabled = true;
+  let offset = 0, totalEncontrados = 0, totalGeral = 0;
+  try {
+    while (true) {
+      statusEl.textContent = 'Buscando... ' + offset + (totalGeral ? '/' + totalGeral : '');
+      const r = await fetch('/.netlify/functions/mp-sincronizar?offset=' + offset + '&limit=50');
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      totalEncontrados += d.encontrados;
+      totalGeral = d.total_geral;
+      if (d.fim) break;
+      offset += d.total_pagina;
+      await new Promise(res => setTimeout(res, 300)); // não martelar a API do MP
+    }
+    statusEl.textContent = '';
+    notify('✅ Sincronizado! ' + totalEncontrados + ' pagamento(s) de despesa encontrado(s) (novos ou já existentes não duplicam).');
+    await carregarMPPagamentos();
+    await carregarVendasOnline();
+  } catch (e) {
+    statusEl.textContent = '';
+    notify('Erro ao buscar do Mercado Pago: ' + (e.message || e), 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ====== MP PAGAMENTOS ======
+// Vive só em contas_pagas (achado real 21/12/2026: ter mp_pagamentos_pendentes
+// como tabela separada era duplicação sem necessidade — essa aba é só um
+// FILTRO sobre contas_pagas: "A Classificar" = pendente, qualquer outra
+// categoria = já classificado, mas continua editável depois se precisar
+// corrigir).
 async function carregarMPPagamentos() {
   try {
-    const [pendentes, classificados] = await Promise.all([
-      sbGetAll('mp_pagamentos_pendentes', 'select=*&classificado=eq.false&order=data.desc'),
-      sbGetAll('mp_pagamentos_pendentes', 'select=*&classificado=eq.true&order=data.desc')
-    ]);
-    renderMPPendentes(pendentes);
-    renderMPClassificados(classificados);
+    const todos = await sbGetAll('contas_pagas', 'select=*&pagamento=eq.Mercado Pago&order=data.desc');
+    renderMPPendentes(todos.filter(p => p.categoria === 'A Classificar'));
+    renderMPClassificados(todos.filter(p => p.categoria !== 'A Classificar'));
   } catch(e) {
     console.warn('Erro carregar MP pagamentos:', e);
     notify('⚠️ Não consegui carregar os pagamentos do Mercado Pago (' + e.message + ').', 'err');
@@ -6845,14 +6916,14 @@ function renderMPPendentes(lista) {
       <td>
         <select id="cat_mp_${p.id}" style="font-family:Inter,sans-serif;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;outline:none">
           <option value="">— Selecione —</option>
-          ${getCatMP().map(c => `<option value="${c}">${c}</option>`).join('')}
+          ${getCatMP().filter(c => c !== 'A Classificar').map(c => `<option value="${c}">${c}</option>`).join('')}
         </select>
       </td>
       <td>
         <input type="text" id="obs_mp_${p.id}" placeholder="Opcional" style="font-family:Inter,sans-serif;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;outline:none;width:140px">
       </td>
       <td>
-        <button class="btn-add jade" style="padding:5px 12px;font-size:12px" onclick="classificarMP('${p.id}','${p.data}','${p.descricao.replace(/'/g,"\'")}','${p.fornecedor}',${p.valor})">✅ Classificar</button>
+        <button class="btn-add jade" style="padding:5px 12px;font-size:12px" onclick="classificarMP(${p.id},'${(p.descricao||'').replace(/'/g,"\\'")}')">✅ Classificar</button>
       </td>
     </tr>`).join('');
 }
@@ -6869,41 +6940,51 @@ function renderMPClassificados(lista) {
       <td>${p.descricao||'—'}</td>
       <td style="font-size:12px;color:var(--muted)">${p.fornecedor||'—'}</td>
       <td class="val-neg">− ${fmt(p.valor)}</td>
-      <td><span class="badge badge-red">${p.categoria||'—'}</span></td>
-      <td style="font-size:12px;color:var(--muted)">${p.obs||'—'}</td>
+      <td style="display:flex;align-items:center;gap:6px">
+        <select id="cat_mp_edit_${p.id}" style="font-family:Inter,sans-serif;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;outline:none">
+          ${getCatMP().map(c => `<option value="${c}" ${c===p.categoria?'selected':''}>${c}</option>`).join('')}
+        </select>
+        <button class="btn-add" style="padding:4px 8px;font-size:11px" onclick="salvarCategoriaMP(${p.id})" title="Corrigir categoria">💾</button>
+      </td>
+      <td style="font-size:12px;color:var(--muted)">—</td>
     </tr>`).join('');
 }
 
-async function classificarMP(id, data, descricao, fornecedor, valor) {
+// Classifica: sai da lista de pendentes assim que a categoria deixa de ser
+// "A Classificar" — continua em contas_pagas, só muda de aba (vira editável
+// em "Já classificados", não trava a correção posterior).
+async function classificarMP(id, descricao) {
   const categoria = document.getElementById('cat_mp_' + id).value;
   const obs       = document.getElementById('obs_mp_' + id).value.trim();
-
   if (!categoria) { notify('Selecione uma categoria.', 'err'); return; }
 
   try {
-    // 1. Marcar como classificado
-    await fetch(SUPABASE_URL + '/rest/v1/mp_pagamentos_pendentes?id=eq.' + id, {
-      method: 'PATCH',
-      headers: { ...SB_HEADERS, 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ classificado: true, categoria, obs })
+    await fetch(SUPABASE_URL + '/rest/v1/contas_pagas?id=eq.' + id, {
+      method: 'PATCH', headers: { ...SB_HEADERS, 'Prefer': 'return=minimal' },
+      body: JSON.stringify({ categoria, descricao: descricao + (obs ? ' — ' + obs : '') })
     });
-
-    // 2. A despesa já existe em contas_pagas (criada automaticamente pelo webhook do MP)
-    // — aqui só refinamos a categoria/observação, sem duplicar o lançamento.
-    await fetch(SUPABASE_URL + '/rest/v1/contas_pagas?id=eq.' + Number(id), {
-      method: 'PATCH',
-      headers: { ...SB_HEADERS, 'Prefer': 'return=minimal' },
-      body: JSON.stringify({
-        categoria,
-        descricao: descricao + (obs ? ' — ' + obs : '')
-      })
-    });
-
     notify('✅ Categoria atualizada!');
     await carregarMPPagamentos();
     await carregarVendasOnline();
   } catch(e) {
     notify('Erro ao classificar', 'err');
+    console.error(e);
+  }
+}
+
+// Corrige a categoria de um pagamento já classificado, sem mexer no resto.
+async function salvarCategoriaMP(id) {
+  const categoria = document.getElementById('cat_mp_edit_' + id).value;
+  try {
+    await fetch(SUPABASE_URL + '/rest/v1/contas_pagas?id=eq.' + id, {
+      method: 'PATCH', headers: { ...SB_HEADERS, 'Prefer': 'return=minimal' },
+      body: JSON.stringify({ categoria })
+    });
+    notify('✅ Categoria corrigida!');
+    await carregarMPPagamentos();
+    await carregarVendasOnline();
+  } catch(e) {
+    notify('Erro ao corrigir categoria', 'err');
     console.error(e);
   }
 }

@@ -59,20 +59,11 @@ async function processarAsync(tipo, id) {
     const descricao = pag.description || 'Pagamento MP #' + id;
     const fornecedor = (pag.collector && pag.collector.email) ? pag.collector.email : '—';
 
-    await fetch(SUPABASE_URL + '/rest/v1/mp_pagamentos_pendentes', {
-      method: 'POST',
-      headers: { ...SB_HEADERS, 'Prefer': 'return=minimal,resolution=ignore-duplicates' },
-      body: JSON.stringify({
-        id: String(id), data, valor, descricao, fornecedor,
-        tipo: pag.operation_type || tipo,
-        status: pag.status,
-        classificado: false,
-        raw: JSON.stringify(pag)
-      })
-    });
-
-    // Já entra como despesa no financeiro na hora, sem esperar classificação manual.
-    // A categoria fica "A Classificar" até alguém refinar na aba MP Pagamentos.
+    // Só contas_pagas (achado real 21/12/2026: mp_pagamentos_pendentes era
+    // tabela duplicada sem necessidade — a aba MP Pagamentos é só um filtro
+    // sobre contas_pagas por categoria). Entra como despesa na hora, sem
+    // esperar classificação manual — a categoria fica "A Classificar" até
+    // alguém refinar na aba MP Pagamentos.
     await fetch(SUPABASE_URL + '/rest/v1/contas_pagas', {
       method: 'POST',
       headers: { ...SB_HEADERS, 'Prefer': 'return=minimal,resolution=ignore-duplicates' },
