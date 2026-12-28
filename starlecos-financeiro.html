@@ -2029,6 +2029,16 @@
 
     <div class="table-card" style="margin-bottom:28px">
       <div class="table-header">
+        <span class="table-header-title">📊 Por Produto</span>
+      </div>
+      <table>
+        <thead><tr><th>Produto</th><th>SKUs cadastrados</th><th>SKUs com estoque</th><th>SKUs zerados</th><th>Peças em estoque</th><th>Custo unit.</th><th>Custo total</th><th>Venda unit.</th><th>Venda total</th></tr></thead>
+        <tbody id="epaTabelaProdutoGeral"><tr><td colspan="9"><div class="empty-state"><div class="empty-icon">🏷️</div><p>Carregando...</p></div></td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="table-card" style="margin-bottom:28px">
+      <div class="table-header">
         <span class="table-header-title">📊 Por Produto e Estampa</span>
       </div>
       <table>
@@ -6677,6 +6687,39 @@ function renderResumoEstoqueProdutoAcabado(lista) {
       <div class="sum-value">${baixos.length}</div>
       <div class="sum-sub">1 a 3 unidades</div>
     </div>`;
+
+  // Resumo "Por Produto" (soma todas as estampas/cores juntas) — a quebra
+  // por produto+estampa abaixo veio depois (12/11/2026) pra não misturar
+  // estampas diferentes, mas o Enzo também quer essa visão geral por
+  // produto (pedido de 28/12/2026).
+  const porProdutoGeral = {};
+  lista.forEach(v => {
+    const p = v.produto || '—';
+    if (!porProdutoGeral[p]) porProdutoGeral[p] = { produto: p, skus: 0, comEstoque: 0, zerados: 0, pecas: 0 };
+    porProdutoGeral[p].skus++;
+    porProdutoGeral[p].pecas += (v.quantidade||0);
+    if ((v.quantidade||0) > 0) porProdutoGeral[p].comEstoque++;
+    else if (!TAMANHOS_SEM_ANUNCIO_EPA.includes(v.tamanho)) porProdutoGeral[p].zerados++;
+  });
+  const produtosGeral = Object.keys(porProdutoGeral).sort((a,b) => a.localeCompare(b,'pt-BR',{sensitivity:'base'}));
+  if (!produtosGeral.length) {
+    document.getElementById('epaTabelaProdutoGeral').innerHTML = `<tr><td colspan="9"><div class="empty-state"><div class="empty-icon">🏷️</div><p>Nenhum SKU cadastrado</p></div></td></tr>`;
+  } else {
+    let totSkusG = 0, totComEstoqueG = 0, totZeradosG = 0, totPecasG = 0, totCustoG = 0, totVendaG = 0;
+    const linhasGeral = produtosGeral.map(p => {
+      const r = porProdutoGeral[p];
+      const cv = custoVendaProdutoEPA(r.produto);
+      const custoTotalNum = cv ? cv.custo * r.pecas : 0;
+      const vendaTotalNum = cv ? cv.venda * r.pecas : 0;
+      totSkusG += r.skus; totComEstoqueG += r.comEstoque; totZeradosG += r.zerados; totPecasG += r.pecas;
+      totCustoG += custoTotalNum; totVendaG += vendaTotalNum;
+      const custoUnit = cv ? fmt(cv.custo) : '—';
+      const vendaUnit = cv ? fmt(cv.venda) : '—';
+      return `<tr><td style="font-weight:600">${r.produto}</td><td>${r.skus}</td><td class="val-pos">${r.comEstoque}</td><td class="val-neg">${r.zerados}</td><td style="font-weight:700">${r.pecas} un</td><td>${custoUnit}</td><td>${cv ? fmt(custoTotalNum) : '—'}</td><td>${vendaUnit}</td><td class="val-pos" style="font-weight:600">${cv ? fmt(vendaTotalNum) : '—'}</td></tr>`;
+    }).join('');
+    const linhaTotalGeral = `<tr style="background:#FAFBFD;border-top:2px solid var(--border)"><td style="font-weight:700">TOTAL</td><td style="font-weight:700">${totSkusG}</td><td class="val-pos" style="font-weight:700">${totComEstoqueG}</td><td class="val-neg" style="font-weight:700">${totZeradosG}</td><td style="font-weight:700">${totPecasG} un</td><td>—</td><td style="font-weight:700">${fmt(totCustoG)}</td><td>—</td><td class="val-pos" style="font-weight:700">${fmt(totVendaG)}</td></tr>`;
+    document.getElementById('epaTabelaProdutoGeral').innerHTML = linhasGeral + linhaTotalGeral;
+  }
 
   // Agrupado por produto+estampa (pedido do Enzo, 12/11/2026 — antes
   // juntava todo mundo só por produto, misturando estampas diferentes
